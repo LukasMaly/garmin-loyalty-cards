@@ -1,0 +1,24 @@
+# Loyalty cards for the watch.
+# Copy this file to cards.yaml (which git ignores) and put your own cards there.
+#
+# Add cards with:  python tools/scan_cards.py screenshots/*.png
+# or by hand. Then: python tools/build.py  and copy bin/LoyaltyCards.prg to the watch.
+#
+# Fields:
+#   name         shown in the watch menu
+#   format       QRCode, Aztec, DataMatrix, PDF417, EAN13, EAN8, UPCA, UPCE,
+#                Code128, Code39, Code93, ITF, Codabar
+#   data         the text inside the code (EAN/UPC including the check digit)
+#   data_base64  instead of `data`, for binary content
+#   ec_level     QR only, optional: L, M, Q or H
+#   version      QR only, optional: 1-40 (size)
+#   mask         QR only, optional: 0-7 (set by the scanner when it matched the original exactly)
+#
+cards:
+  - name: Example EAN
+    format: EAN13
+    data: "8590000123455"
+  - name: Example QR
+    format: QRCode
+    data: "https://example.com/member/12345"
+    ec_level: M

@@ -1,0 +1,14 @@
+# Personal card data - never commit (card numbers work for anyone who has them)
+cards.yaml
+screenshots/
+app/resources/data/cards.json
+
+# Signing key - keep a private backup, never commit
+developer_key.*
+
+# Generated / local
+bin/
+preview/
+.venv/
+__pycache__/
+.DS_Store

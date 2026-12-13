@@ -1,0 +1,4 @@
+zxing-cpp>=2.3
+segno>=1.6
+PyYAML>=6.0
+Pillow>=10.0
