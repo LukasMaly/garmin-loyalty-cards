@@ -15,7 +15,6 @@ import base64
 import sys
 from pathlib import Path
 
-import yaml
 import zxingcpp
 from PIL import Image
 
@@ -57,7 +56,7 @@ def qr_details(img: Image.Image, bc: zxingcpp.Barcode, data: bytes, ec: str | No
             q = barcodes.make_qr(data, ec, version, mask)
         except Exception:
             return {}
-        if [list(r) for r in q.matrix] == grid:
+        if barcodes.qr_matrix(q) == grid:
             out["mask"] = mask
             break
     return out
@@ -78,14 +77,11 @@ def scan(path: Path) -> list[dict]:
         card = {"name": name, "format": fmt}
         try:
             card["data"] = data.decode("utf-8")
-            if card["data"].encode("utf-8") != data:
-                raise UnicodeDecodeError("utf-8", data, 0, 1, "roundtrip")
         except UnicodeDecodeError:
-            card.pop("data", None)
             card["data_base64"] = base64.b64encode(data).decode("ascii")
-        if bc.ec_level and fmt == "QRCode":
-            card["ec_level"] = bc.ec_level
         if fmt == "QRCode":
+            if bc.ec_level:
+                card["ec_level"] = bc.ec_level
             card.update(qr_details(img, bc, data, bc.ec_level or None))
         cards.append(card)
     return cards
@@ -98,9 +94,7 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
-    existing = []
-    if args.yaml.exists():
-        existing = (yaml.safe_load(args.yaml.read_text(encoding="utf-8")) or {}).get("cards") or []
+    existing = barcodes.load_cards(args.yaml) if args.yaml.exists() else []
     seen = {(c.get("format"), barcodes.payload(c)) for c in existing}
 
     new = []
@@ -113,9 +107,7 @@ def main() -> int:
             if key in seen:
                 print(f"  {path.name}: {card['format']} already in {args.yaml.name}, skipped")
                 continue
-            # make sure we can reproduce it before saving
-            matrix = barcodes.encode(card)
-            barcodes.verify(card, matrix)
+            barcodes.prepare(card)  # make sure we can reproduce it before saving
             seen.add(key)
             new.append(card)
             exact = " (identical pattern)" if "mask" in card else ""

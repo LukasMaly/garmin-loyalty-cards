@@ -27,11 +27,10 @@ screenshots/ ──scan_cards.py──▶ cards.yaml ──build.py──▶ app
 ```
 
 - **Connect IQ can't read files copied to the watch**, so card data is compiled in as a `jsonData` resource. Adding a card = edit `cards.yaml`, rebuild, re-sideload.
-- **The watch never encodes barcodes.** `build.py` encodes on the Mac and ships a precomputed bit matrix per card: `{id, n, d2, w, h, b}` where `b` is base64 of rows packed MSB-first, each row padded to whole bytes. `BarcodeView.mc` decodes it and draws runs of dark modules with `fillRectangle`.
-- **Fidelity guarantee:** every card is re-encoded (`tools/barcodes.py`: segno for QR with explicit version/mask/ec and `boost_error=False`; zxing-cpp for other formats; custom `encode_ean8`), rendered, decoded again and byte-compared. `scan_cards.py` recovers QR version and mask from the screenshot so the QR pattern is identical to the original. UPC-A decodes as EAN-13 with a leading `0` in zxing-cpp 3.x; that equivalence is accepted.
-- **Display fit is implemented twice and must stay in sync:** `fit()` in `tools/barcodes.py` and `fitLayout()` in `app/source/BarcodeView.mc`. 2D codes: quiet zone 2, largest integer module whose diagonal fits the round screen. 1D codes: quiet zone 10 (falls back to 5), integer module across ~98% of the diameter, bar height bounded by the circle. `build.py` warns when a card fits badly.
+- **The watch never encodes or lays out barcodes.** `build.py` encodes on the Mac and ships per card `{id, n, d2, w, h, m, bh, b}`: `b` is base64 of rows packed MSB-first, each row padded to whole bytes; `m`/`bh` are module px and 1D bar height for the target screen. `BarcodeView.mc` decodes `b` and draws runs of dark modules with `fillRectangle`.
+- **Fidelity guarantee:** every card is re-encoded (`tools/barcodes.py`: segno for QR with explicit version/mask/ec and `boost_error=False`; zxing-cpp ≥ 3.2 for other formats), rendered, decoded again and byte-compared. `scan_cards.py` recovers QR version and mask from the screenshot so the QR pattern is identical to the original. UPC-A decodes as EAN-13 with a leading `0` in zxing-cpp 3.x; that equivalence is accepted.
+- **Display fit** lives only in `fit()` in `tools/barcodes.py` (`preview.py` draws with it too). 2D codes: quiet zone 2, largest integer module whose diagonal fits the round screen. 1D codes: quiet zone 10 (falls back to 5), integer module across ~98% of the diameter, bar height bounded by the circle. `build.py` warns when a card fits badly.
 - **Card id** = `sha1(format + "\0" + payload)[:10]`, so renaming a card in YAML keeps its last-used history. The menu (`CardMenu.mc`, native `Menu2`) is sorted by last use, stored in `Application.Storage` under `lastUsed`.
-- zxing-cpp API differs between 2.x and 3.x; `barcodes.to_image()` is the compat shim.
 
 ## Conventions / gotchas
 

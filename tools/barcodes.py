@@ -10,9 +10,12 @@ import hashlib
 import math
 from dataclasses import dataclass
 
+from pathlib import Path
+
 import segno
+import yaml
 import zxingcpp
-from PIL import Image
+from PIL import Image, ImageOps
 
 # YAML format name -> (zxing format, is 2D)
 FORMATS: dict[str, tuple[zxingcpp.BarcodeFormat, bool]] = {
@@ -31,31 +34,26 @@ FORMATS: dict[str, tuple[zxingcpp.BarcodeFormat, bool]] = {
     "Codabar": (zxingcpp.BarcodeFormat.Codabar, False),
 }
 
+_NAMES = {f: name for name, (f, _) in FORMATS.items()}
+
 # Watch screen diameter (px): Fenix 8 47mm AMOLED.
 SCREENS = {"fenix847mm": 454}
+DEFAULT_DEVICE = "fenix847mm"
 
 
 class CardError(Exception):
     pass
 
 
-def to_image(bc: zxingcpp.Barcode, scale: int = 1, quiet: bool = True):
-    """Barcode.to_image across zxing-cpp 2.x (size_hint/with_quiet_zones) and 3.x (scale/add_quiet_zones)."""
-    try:
-        return bc.to_image(scale=scale, add_quiet_zones=quiet)
-    except TypeError:
-        img = bc.to_image(with_quiet_zones=quiet)
-        if scale == 1:
-            return img
-        w = memoryview(img).shape[1]
-        return bc.to_image(size_hint=w * scale, with_quiet_zones=quiet)
-
-
 def format_name(fmt: zxingcpp.BarcodeFormat) -> str | None:
-    for name, (f, _) in FORMATS.items():
-        if f == fmt:
-            return name
-    return None
+    return _NAMES.get(fmt)
+
+
+def load_cards(path: Path) -> list[dict]:
+    """The `cards:` list of a cards.yaml (empty if the file has none)."""
+    if not path.exists():
+        raise CardError(f"{path} not found. Start it with:  cp cards.example.yaml cards.yaml")
+    return (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("cards") or []
 
 
 def payload(card: dict) -> bytes:
@@ -89,78 +87,59 @@ def validate(card: dict) -> None:
 # ---------------------------------------------------------------- encoding
 
 def make_qr(data: bytes, ec: str | None, version: int | None, mask: int | None) -> segno.QRCode:
-    try:
-        text = data.decode("ascii")
-        content, encoding = text, None  # lets segno use numeric/alphanumeric modes like most encoders
-    except UnicodeDecodeError:
-        content, encoding = data, None  # raw bytes, byte mode, no re-encoding
-    return segno.make_qr(content, error=(ec or "M").lower(), version=version, mask=mask,
-                         encoding=encoding, boost_error=False)
+    # ASCII as text lets segno use numeric/alphanumeric modes like most encoders; anything else
+    # goes in byte mode exactly as given.
+    content = data.decode("ascii") if data.isascii() else data
+    return segno.make_qr(content, error=(ec or "M").lower(), version=version, mask=mask, boost_error=False)
 
 
-_EAN_L = ["0001101", "0011001", "0010011", "0111101", "0100011",
-          "0110001", "0101111", "0111011", "0110111", "0001011"]
-
-
-def encode_ean8(digits: str) -> list[int]:
-    """EAN-8 modules (zxing-cpp 2.3's EAN-8 writer emits a UPC-A instead)."""
-    if len(digits) != 8 or not digits.isdigit():
-        raise CardError(f"EAN8 needs 8 digits including the check digit, got {digits!r}")
-    check = (10 - sum(int(c) * (3 if i % 2 == 0 else 1) for i, c in enumerate(digits[:7])) % 10) % 10
-    if int(digits[7]) != check:
-        raise CardError(f"EAN8 {digits}: wrong check digit, expected {check}")
-    right = lambda d: "".join("1" if b == "0" else "0" for b in _EAN_L[int(d)])  # noqa: E731
-    bits = "101" + "".join(_EAN_L[int(d)] for d in digits[:4]) + "01010" + \
-           "".join(right(d) for d in digits[4:]) + "101"
-    return [int(b) for b in bits]
+def qr_matrix(q: segno.QRCode) -> list[list[int]]:
+    return [[1 if v else 0 for v in row] for row in q.matrix]
 
 
 def encode(card: dict) -> list[list[int]]:
     data = payload(card)
     fmt, is2d = FORMATS[card["format"]]
-    if card["format"] == "EAN8":
-        return [encode_ean8(data.decode("ascii", "replace"))]
     if card["format"] == "QRCode":
         version, mask = card.get("version"), card.get("mask")
         try:
             q = make_qr(data, card.get("ec_level"), version, mask)
         except segno.DataOverflowError:
             raise CardError(f"card {card['name']!r}: data does not fit QR version {version}")
-        return [[1 if v else 0 for v in row] for row in q.matrix]
+        return qr_matrix(q)
 
     try:
         content = data.decode("utf-8")
     except UnicodeDecodeError:
         content = data
-    ec = str(card["ec_level"]) if card.get("ec_level") is not None else ""
+    kw = {"ec_level": str(card["ec_level"])} if card.get("ec_level") is not None else {}
     try:
-        bc = zxingcpp.create_barcode(content, fmt, ec_level=ec) if ec else zxingcpp.create_barcode(content, fmt)
+        bc = zxingcpp.create_barcode(content, fmt, **kw)
     except Exception:
-        if not ec:
+        if not kw:
             raise
         bc = zxingcpp.create_barcode(content, fmt)
-    mv = memoryview(to_image(bc, scale=1, quiet=False))
+    mv = memoryview(bc.to_image(scale=1, add_quiet_zones=False))
     h, w = mv.shape
     raw = mv.tobytes()
-    rows = [[1 if raw[y * w + x] < 128 else 0 for x in range(w)] for y in range(h)]
-    if not is2d:
-        rows = [rows[h // 2]]
-    return rows
+    ys = range(h) if is2d else [h // 2]  # linear codes: one row is enough
+    return [[1 if raw[y * w + x] < 128 else 0 for x in range(w)] for y in ys]
 
 
 def render(matrix: list[list[int]], is2d: bool, scale: int = 6, quiet: int = 10, bar_height: int = 60) -> Image.Image:
-    w = len(matrix[0])
-    rows = matrix if is2d else [matrix[0]] * bar_height
-    h = len(rows)
-    img = Image.new("L", ((w + 2 * quiet) * scale, (h + 2 * quiet) * scale), 255)
-    px = img.load()
-    for y, row in enumerate(rows):
-        for x, v in enumerate(row):
-            if v:
-                for dy in range(scale):
-                    for dx in range(scale):
-                        px[(x + quiet) * scale + dx, (y + quiet) * scale + dy] = 0
-    return img
+    w, h = len(matrix[0]), len(matrix)
+    img = Image.new("L", (w, h))
+    img.putdata([0 if v else 255 for row in matrix for v in row])
+    img = img.resize((w * scale, (h if is2d else bar_height) * scale), Image.NEAREST)
+    return ImageOps.expand(img, border=quiet * scale, fill=255)
+
+
+def prepare(card: dict) -> tuple[list[list[int]], bool]:
+    """Validate, encode and verify a card; returns its module matrix and whether it is 2D."""
+    validate(card)
+    matrix = encode(card)
+    verify(card, matrix)
+    return matrix, FORMATS[card["format"]][1]
 
 
 def verify(card: dict, matrix: list[list[int]]) -> None:
@@ -179,7 +158,7 @@ def verify(card: dict, matrix: list[list[int]]) -> None:
 
 
 # ---------------------------------------------------------------- display fit
-# Must stay identical to fitLayout() in app/source/BarcodeView.mc.
+# build.py stores the result in cards.json; the watch draws with it as given.
 
 @dataclass
 class Fit:
@@ -203,7 +182,7 @@ def fit(w: int, h: int, is2d: bool, diameter: int) -> Fit:
                 return Fit(m, bar_h, m >= 2)
             m -= 1
     width = min(w, diameter)
-    bar_h = max(int(math.sqrt(max(diameter * diameter - width * width, 0)) * 0.85), 1)
+    bar_h = max(int(math.sqrt(diameter * diameter - width * width) * 0.85), 1)
     return Fit(1, bar_h, False)
 
 

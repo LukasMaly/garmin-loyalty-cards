@@ -12,7 +12,6 @@ import re
 import sys
 from pathlib import Path
 
-import yaml
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -46,21 +45,22 @@ def watch_image(matrix: list[list[int]], is2d: bool, d: int) -> Image.Image:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--yaml", type=Path, default=ROOT / "cards.yaml")
-    ap.add_argument("--device", default="fenix847mm", choices=list(barcodes.SCREENS))
+    ap.add_argument("--device", default=barcodes.DEFAULT_DEVICE, choices=list(barcodes.SCREENS))
     ap.add_argument("--out", type=Path, default=ROOT / "preview")
     args = ap.parse_args()
 
-    cards = (yaml.safe_load(args.yaml.read_text(encoding="utf-8")) or {}).get("cards") or []
-    args.out.mkdir(exist_ok=True)
-    d = barcodes.SCREENS[args.device]
-    for card in cards:
-        barcodes.validate(card)
-        matrix = barcodes.encode(card)
-        _, is2d = barcodes.FORMATS[card["format"]]
-        safe = re.sub(r"[^\w\-]+", "_", card["name"]).strip("_") or "card"
-        path = args.out / f"{safe}.png"
-        watch_image(matrix, is2d, d).resize((d * 2, d * 2), Image.NEAREST).save(path)
-        print(f"  {path.relative_to(ROOT)}")
+    try:
+        d = barcodes.SCREENS[args.device]
+        args.out.mkdir(exist_ok=True)
+        for card in barcodes.load_cards(args.yaml):
+            matrix, is2d = barcodes.prepare(card)
+            safe = re.sub(r"[^\w\-]+", "_", card["name"]).strip("_") or "card"
+            path = args.out / f"{safe}.png"
+            watch_image(matrix, is2d, d).resize((d * 2, d * 2), Image.NEAREST).save(path)
+            print(f"  {path.relative_to(ROOT)}")
+    except barcodes.CardError as e:
+        print(f"ERROR: {e}")
+        return 1
     return 0
 
 

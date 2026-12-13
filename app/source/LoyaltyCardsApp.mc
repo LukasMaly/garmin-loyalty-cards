@@ -12,6 +12,6 @@ class LoyaltyCardsApp extends Application.AppBase {
 
     function getInitialView() as [WatchUi.Views] or [WatchUi.Views, WatchUi.InputDelegates] {
         var cards = WatchUi.loadResource(Rez.JsonData.cards) as Array<Dictionary>;
-        return [CardMenu.build(cards), new CardMenuDelegate(cards)];
+        return [CardMenu.build(cards, CardMenu.lastUsed()), new CardMenuDelegate(cards)];
     }
 }

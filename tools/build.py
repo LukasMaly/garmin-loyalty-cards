@@ -17,8 +17,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import yaml
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import barcodes  # noqa: E402
 
@@ -28,26 +26,21 @@ CARDS_JSON = APP / "resources" / "data" / "cards.json"
 CIQ_HOME = Path.home() / "Library" / "Application Support" / "Garmin" / "ConnectIQ"
 
 
-def build_cards(yaml_path: Path) -> list[dict]:
-    doc = yaml.safe_load(yaml_path.read_text(encoding="utf-8")) or {}
-    cards = doc.get("cards") or []
+def build_cards(yaml_path: Path, device: str) -> list[dict]:
     out, ids = [], set()
-    for card in cards:
-        barcodes.validate(card)
-        matrix = barcodes.encode(card)
-        barcodes.verify(card, matrix)
+    for card in barcodes.load_cards(yaml_path):
+        matrix, is2d = barcodes.prepare(card)
         cid = barcodes.card_id(card)
         if cid in ids:
             raise barcodes.CardError(f"card {card['name']!r} is a duplicate of another card")
         ids.add(cid)
-        _, is2d = barcodes.FORMATS[card["format"]]
         w, h = len(matrix[0]), len(matrix)
-        fits = []
-        for dev, d in barcodes.SCREENS.items():
-            f = barcodes.fit(w, h, is2d, d)
-            fits.append(f"{dev}: {f.module}px/module" + ("" if f.ok else " (SMALL - may not scan)"))
-        print(f"  ok  {card['name']:<24} {card['format']:<10} {w}x{h}  " + ", ".join(fits))
-        out.append({"id": cid, "n": str(card["name"]), "d2": is2d, "w": w, "h": h, "b": barcodes.pack(matrix)})
+        f = barcodes.fit(w, h, is2d, barcodes.SCREENS[device])
+        small = "" if f.ok else " (SMALL - may not scan)"
+        print(f"  ok  {card['name']:<24} {card['format']:<10} {w}x{h}  {f.module}px/module{small}")
+        # The watch only draws: module size and bar height are worked out here for the target screen.
+        out.append({"id": cid, "n": str(card["name"]), "d2": is2d, "w": w, "h": h,
+                    "m": f.module, "bh": f.bar_h, "b": barcodes.pack(matrix)})
     return out
 
 
@@ -88,17 +81,14 @@ def compile_app(device: str, key: Path) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--yaml", type=Path, default=ROOT / "cards.yaml")
-    ap.add_argument("--device", default="fenix847mm")
+    ap.add_argument("--device", default=barcodes.DEFAULT_DEVICE, choices=list(barcodes.SCREENS))
     ap.add_argument("--key", type=Path, default=ROOT / "developer_key.der")
     ap.add_argument("--no-compile", action="store_true")
     args = ap.parse_args()
 
-    if not args.yaml.exists():
-        print(f"{args.yaml} not found. Start it with:  cp cards.example.yaml cards.yaml")
-        return 1
     print(f"Cards from {args.yaml}:")
     try:
-        cards = build_cards(args.yaml)
+        cards = build_cards(args.yaml, args.device)
     except barcodes.CardError as e:
         print(f"ERROR: {e}")
         return 1

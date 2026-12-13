@@ -38,9 +38,7 @@ class RoundTrip(unittest.TestCase):
 
     def check(self, card: dict, expect: bytes) -> list[list[int]]:
         self.assertEqual(barcodes.payload(card), expect)
-        matrix = barcodes.encode(card)
-        barcodes.verify(card, matrix)
-        return matrix
+        return barcodes.prepare(card)[0]
 
     def test_qr_identical_pattern(self):
         for data, ver, ec, mask in [("https://example.com/c/12345", 4, "q", 5),
@@ -57,7 +55,7 @@ class RoundTrip(unittest.TestCase):
             matrix = self.check(card, data.encode("utf-8"))
             if data.isascii():  # same encoder settings -> pixel-identical
                 self.assertEqual(card.get("mask"), mask)
-                self.assertEqual(matrix, [list(r) for r in q.matrix])
+                self.assertEqual(matrix, barcodes.qr_matrix(q))
 
     def test_qr_binary(self):
         raw = bytes([0, 1, 2, 250, 251, 255]) + b"loyalty"
@@ -81,10 +79,7 @@ class RoundTrip(unittest.TestCase):
                  (zxingcpp.BarcodeFormat.DataMatrix, "DM-55443322")]
         for fmt, data in cases:
             with self.subTest(fmt=str(fmt)):
-                if fmt == zxingcpp.BarcodeFormat.EAN8:  # zxing-cpp's EAN-8 writer is broken
-                    img = barcodes.render([barcodes.encode_ean8(data)], False, scale=4)
-                else:
-                    img = _to_pil(barcodes.to_image(zxingcpp.create_barcode(data, fmt), scale=4))
+                img = _to_pil(zxingcpp.create_barcode(data, fmt).to_image(scale=4))
                 card = self.scan_image(screenshot_of(img))
                 if fmt == zxingcpp.BarcodeFormat.UPCA and card["format"] == "EAN13":
                     # zxing-cpp 3 reports UPC-A as EAN-13 with a leading 0: same bars
