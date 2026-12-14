@@ -2,6 +2,8 @@
 
 An offline Garmin Connect IQ watch app for the **Fenix 8 47mm** (AMOLED) that shows your loyalty-card barcodes and QR codes.
 
+<p align="center"><img src="docs/demo.gif" width="360" alt="Loyalty Cards on a Fenix 8 47mm (simulator, demo cards)"></p>
+
 - The menu is the watch's own native list, with your most recently used cards first.
 - Selecting a card shows only the barcode, sized to fit the round screen at full brightness.
 - The app has no permissions and never goes online. Cards are compiled into the app.
